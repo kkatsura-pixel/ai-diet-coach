@@ -225,6 +225,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI"
 .sz-row{display:flex;gap:6px;}
 .sz{font-size:12px;font-weight:500;padding:5px 12px;border-radius:4px;border:1.5px solid #d8d2ca;color:#7a6050;cursor:pointer;background:#fff;}
 .sz.on{background:#7a4f35;border-color:#7a4f35;color:#fff;}
+.sz.off{background:#ecebea;border-color:#e2e0de;color:#b5b2ae;cursor:default;pointer-events:none;}
+.sz-wrap.off .sz-lbl{color:#c4c1bd;}
 .rec-btn{padding:10px 20px;border-radius:6px;background:#7a4f35;border:none;color:#fff;font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;}
 .rec-btn:disabled{opacity:0.6;cursor:not-allowed;}
 .ai-meal-card{background:#f7f3ef;border-radius:8px;padding:14px;margin-bottom:10px;display:none;}
@@ -1169,7 +1171,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI"
         <div class="meal-input-box">
           <label>食事を記録する</label>
           <div id="meal-usage-note" style="font-size:11px;color:#999;margin-bottom:6px;line-height:1.6;"></div>
-          <textarea id="meal-txt" rows="2" placeholder="例：昼12時、ごはん・お味噌汁・納豆・さば塩焼き"></textarea>
+          <textarea id="meal-txt" rows="2" placeholder="例：昼12時、ごはん150g・お味噌汁・納豆・さば塩焼き"></textarea>
           <div class="meal-bottom">
             <div class="sz-wrap"><div class="sz-lbl">量の目安</div><div class="sz-row"><span class="sz" onclick="selSz(this)">少なめ</span><span class="sz on" onclick="selSz(this)">ふつう</span><span class="sz" onclick="selSz(this)">多め</span></div></div>
             <button class="rec-btn" id="rec-btn" onclick="recordMeal()">記録する</button>
@@ -3578,11 +3580,12 @@ async function recordMeal() {
   btn.innerHTML='<span class="loading-spinner"></span>解析中...';
   btn.disabled=true;
   const size=document.querySelector('.sz.on')?.textContent||'ふつう';
+  const useGram=hasGramText(txt); // 重さが書かれていれば、量の3択は送らない
   const licenseCode = await ensureLicenseCode();
   incrementMealUsage();
   const prompt=`以下の食事内容のカロリーとPFCと食塩相当量を推定してください。
 食事：${txt}
-量：${size}
+${useGram?'重さが書かれていればそれを最優先して推定してください。書かれていない品目は一般的な量として推定してください。':'量：'+size}
 文部科学省「日本食品標準成分表」の数値を優先的に参考にして推定してください。
 味付けの濃さが書かれている場合（薄味・味付けなし・しょうゆ少なめ・濃いめなど）は、食塩相当量に反映してください。書かれていない場合は一般的な味付けとして推定してください。
 JSONのみで返してください：{"kcal":数値,"p":数値,"f":数値,"c":数値,"salt":食塩相当量のg数値,"name":"内容の簡潔な説明"}`;
@@ -3613,7 +3616,7 @@ JSONのみで返してください：{"kcal":数値,"p":数値,"f":数値,"c":�
       sendBackupDaily();
       const pfc=JSON.parse(localStorage.getItem('pfc')||'{}');
       renderMeals(meals,pfc);
-      document.getElementById('meal-txt').value='';
+      document.getElementById('meal-txt').value=''; updateSizeButtonsByText();
       const card=document.getElementById('ai-meal-card');
       document.getElementById('ai-meal-txt').textContent=`${json.name}：${json.kcal}kcal（P:${json.p}g F:${json.f}g C:${json.c}g）`;
       card.style.display='block';
@@ -4152,7 +4155,23 @@ function shareToLine() {
   const text = encodeURIComponent('【AI Diet Coach レポート】\n' + msg);
   window.open('https://line.me/R/msg/text/?' + text, '_blank');
 }
-function selSz(el) { document.querySelectorAll('.sz').forEach(s=>s.classList.remove('on')); el.classList.add('on'); }
+function selSz(el) { if(el.classList.contains('off')) return; document.querySelectorAll('.sz').forEach(s=>s.classList.remove('on')); el.classList.add('on'); }
+
+// ===== グラム入力：食事の文章に「150g」のような重さがあるかを検出 =====
+// 数字（全角可）＋g／ｇ／グラム。「kg」「mg」「ml」は検出しない
+const GRAM_RE=/[0-9０-９]+(?:[.．][0-9０-９]+)?\s*(?:g|ｇ|グラム)(?![a-zA-Zａ-ｚＡ-Ｚ])/i;
+function hasGramText(t){ return GRAM_RE.test(t||''); }
+// 重さが書かれているときは「量の目安」の3つのボタンを灰色にして押せなくする
+function updateSizeButtonsByText() {
+  const t=document.getElementById('meal-txt');
+  const off=hasGramText(t?t.value:'');
+  document.querySelectorAll('.sz').forEach(b=>b.classList.toggle('off',off));
+  const w=document.querySelector('.sz-wrap'); if(w) w.classList.toggle('off',off);
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  const t=document.getElementById('meal-txt');
+  if(t) t.addEventListener('input',updateSizeButtonsByText);
+});
 
 // ===== ユーティリティ =====
 function formatDate(d) { return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
@@ -4182,7 +4201,7 @@ function updateMealUsageNote() {
     el.textContent = '本日の記録回数は上限に達しました（明日また記録できます）';
     el.style.color = '#e11d1d';
   } else {
-    el.textContent = `本日の記録：あと${remain}回（「ごはん、お味噌汁、納豆、さば塩焼き」のように、1食分をまとめて入力しましょう）`;
+    el.textContent = `本日の記録：あと${remain}回（「ごはん、お味噌汁、納豆、さば塩焼き」のように、1食分をまとめて入力しましょう）※ gを書くとより正確になります`;
     el.style.color = remain <= 5 ? '#e11d1d' : '#999';
   }
 }
@@ -4287,7 +4306,7 @@ function initLogoImages() {
 })();
 // ===== 更新検知（version.json直接fetch方式。Service Workerのバックグラウンド検知には依存しない） =====
 // このHTML自体の現在のバージョン。v50.htmlを更新するたびに、version.jsonの中身と共に必ず変更する。
-const APP_VERSION = 'v50-sw-6';
+const APP_VERSION = 'v50-sw-7';
 function checkPendingSwUpdate() {
   if (localStorage.getItem('sw_update_pending') === '1') {
     const banner = document.getElementById('sw-update-banner');
