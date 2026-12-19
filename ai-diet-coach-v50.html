@@ -1157,6 +1157,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI"
           <div class="pfc-bar-row"><div class="pfc-bar-badge" style="background:#6b4a6e;">P</div><div class="pfc-bar-info"><div class="pfc-bar-head"><span class="pfc-bar-name">Protein <span>タンパク質</span></span><span class="pfc-bar-val" id="pbar-p-txt">0g</span></div><div class="pfc-bar"><div class="pfc-bar-f" id="pbar-p" style="width:0%;background:#6b4a6e;"></div></div></div></div>
           <div class="pfc-bar-row"><div class="pfc-bar-badge" style="background:#a8843a;">F</div><div class="pfc-bar-info"><div class="pfc-bar-head"><span class="pfc-bar-name">Fat <span>脂質</span></span><span class="pfc-bar-val" id="pbar-f-txt">0g</span></div><div class="pfc-bar"><div class="pfc-bar-f" id="pbar-f" style="width:0%;background:#a8843a;"></div></div></div></div>
           <div class="pfc-bar-row"><div class="pfc-bar-badge" style="background:#57704a;">C</div><div class="pfc-bar-info"><div class="pfc-bar-head"><span class="pfc-bar-name">Carbohydrate <span>炭水化物</span></span><span class="pfc-bar-val" id="pbar-c-txt">0g</span></div><div class="pfc-bar"><div class="pfc-bar-f" id="pbar-c" style="width:0%;background:#57704a;"></div></div></div></div>
+          <div class="pfc-bar-row"><div class="pfc-bar-badge" style="background:#4a6b7d;">S</div><div class="pfc-bar-info"><div class="pfc-bar-head"><span class="pfc-bar-name">Salt <span>食塩</span></span><span class="pfc-bar-val" id="pbar-s-txt">—</span></div><div class="pfc-bar"><div class="pfc-bar-f" id="pbar-s" style="width:0%;background:#4a6b7d;"></div></div></div></div>
         </div>
         <div id="meal-list">
           <div class="empty-state" id="meal-empty">
@@ -3447,6 +3448,41 @@ function renderMeals(meals, pfc) {
   document.getElementById('pbar-p-txt').textContent=totalP+'g';
   document.getElementById('pbar-f-txt').textContent=totalF+'g';
   document.getElementById('pbar-c-txt').textContent=totalC+'g';
+  // 赤表示：P＝なし／F＝目標を超えたら／C＝目標の10%を超えたら（目標が設定されているときだけ）
+  applyMeterColor('pbar-p','pbar-p-txt','#6b4a6e',false);
+  applyMeterColor('pbar-f','pbar-f-txt','#a8843a',!!pfc.goalF && totalF>gF);
+  applyMeterColor('pbar-c','pbar-c-txt','#57704a',!!pfc.goalC && totalC>gC*C_OVER_BUFFER);
+  updateSaltMeter(meals);
+}
+
+// ===== メーターの赤表示・塩分メーター =====
+const METER_RED='#d43f3f';
+const C_OVER_BUFFER=1.10; // 炭水化物は目標の10%まで許容
+const SALT_TARGET={'男性':7.5,'女性':6.5}; // 日本人の食事摂取基準2025年版の目標量（g/日未満）
+const SALT_LOW_RATIO=0.5;  // 目標の50%未満＝少なめ（仮の値：試験結果を見て調整）
+const SALT_HIGH_RATIO=1.0; // 目標を超えたら＝多め（仮の値：試験結果を見て調整）
+function applyMeterColor(barId,txtId,baseColor,over){
+  const bar=document.getElementById(barId), txt=document.getElementById(txtId);
+  if(bar) bar.style.background=over?METER_RED:baseColor;
+  if(txt) txt.style.color=over?METER_RED:'';
+}
+function updateSaltMeter(meals){
+  const bar=document.getElementById('pbar-s'), txt=document.getElementById('pbar-s-txt');
+  if(!bar||!txt) return;
+  let profile={};
+  try{ profile=JSON.parse(localStorage.getItem('profile')||'{}'); }catch(e){}
+  const target=SALT_TARGET[profile.gender]||SALT_TARGET['女性'];
+  const vals=meals.map(m=>m.salt).filter(v=>typeof v==='number'&&Number.isFinite(v));
+  if(vals.length===0){
+    bar.style.width='0%'; bar.style.background='#4a6b7d';
+    txt.style.color=''; txt.textContent='—';
+    return;
+  }
+  const ratio=vals.reduce((a,b)=>a+b,0)/target;
+  const label=ratio>SALT_HIGH_RATIO?'多め':ratio<SALT_LOW_RATIO?'少なめ':'ふつう';
+  bar.style.width=Math.min(100,ratio*100)+'%';
+  applyMeterColor('pbar-s','pbar-s-txt','#4a6b7d',label==='多め');
+  txt.innerHTML=label+'<span style="margin-left:4px;">目標 '+target+'g未満</span>';
 }
 
 // ===== アラート機能 =====
@@ -3544,11 +3580,12 @@ async function recordMeal() {
   const size=document.querySelector('.sz.on')?.textContent||'ふつう';
   const licenseCode = await ensureLicenseCode();
   incrementMealUsage();
-  const prompt=`以下の食事内容のカロリーとPFCを推定してください。
+  const prompt=`以下の食事内容のカロリーとPFCと食塩相当量を推定してください。
 食事：${txt}
 量：${size}
 文部科学省「日本食品標準成分表」の数値を優先的に参考にして推定してください。
-JSONのみで返してください：{"kcal":数値,"p":数値,"f":数値,"c":数値,"name":"内容の簡潔な説明"}`;
+味付けの濃さが書かれている場合（薄味・味付けなし・しょうゆ少なめ・濃いめなど）は、食塩相当量に反映してください。書かれていない場合は一般的な味付けとして推定してください。
+JSONのみで返してください：{"kcal":数値,"p":数値,"f":数値,"c":数値,"salt":食塩相当量のg数値,"name":"内容の簡潔な説明"}`;
   let success=false;
   for(let attempt=1;attempt<=3;attempt++) {
     try {
@@ -3565,6 +3602,10 @@ JSONのみで返してください：{"kcal":数値,"p":数値,"f":数値,"c":�
       const now=new Date();
       const time=now.getHours()+':'+String(now.getMinutes()).padStart(2,'0');
       const meal={...json,time,size};
+      // 食塩相当量：数値で0〜30gの範囲のときだけ保存（不確かな値は出さない）
+      const saltM=(typeof json.salt==='number'||typeof json.salt==='string')?String(json.salt).trim().match(/^(\d+(?:\.\d+)?)\s*(?:g|ｇ|グラム)?$/i):null;
+      const saltNum=saltM?Number(saltM[1]):NaN;
+      if(Number.isFinite(saltNum)&&saltNum>=0&&saltNum<=30) meal.salt=Math.round(saltNum*10)/10; else delete meal.salt;
       const todayKey='meals_'+formatDate(now);
       const meals=JSON.parse(localStorage.getItem(todayKey)||'[]');
       meals.push(meal);
@@ -4246,7 +4287,7 @@ function initLogoImages() {
 })();
 // ===== 更新検知（version.json直接fetch方式。Service Workerのバックグラウンド検知には依存しない） =====
 // このHTML自体の現在のバージョン。v50.htmlを更新するたびに、version.jsonの中身と共に必ず変更する。
-const APP_VERSION = 'v50-sw-5';
+const APP_VERSION = 'v50-sw-6';
 function checkPendingSwUpdate() {
   if (localStorage.getItem('sw_update_pending') === '1') {
     const banner = document.getElementById('sw-update-banner');
